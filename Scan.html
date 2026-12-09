@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Scanner Panitia</title>
+<style>
+  :root{--hijau:#0f6b4f;--bg:#10191a;--teks:#f2f6f4;--abu:#9fb0a8;--garis:#2b3a3b}
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--teks);min-height:100vh}
+  .wrap{max-width:520px;margin:0 auto;padding:18px 16px 40px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--abu);font-size:14px;margin:0 0 16px}
+  input{width:100%;font:inherit;padding:14px;border-radius:10px;border:1px solid var(--garis);background:#182426;color:var(--teks)}
+  input:focus{outline:2px solid #36b58a}
+  button{font:inherit;cursor:pointer}
+  .btn{width:100%;margin-top:12px;padding:14px;border:0;border-radius:12px;background:var(--hijau);color:#fff;font-weight:700;font-size:17px}
+  .btn:disabled{opacity:.6}
+  .btn2{width:100%;margin-top:10px;padding:12px;border:1px solid var(--garis);border-radius:12px;background:transparent;color:var(--teks)}
+  .err{color:#ff8a80;margin-top:10px;min-height:1.2em;font-weight:600}
+  #reader{width:100%;border-radius:14px;overflow:hidden;background:#000;min-height:280px}
+  .stat{display:flex;justify-content:space-between;color:var(--abu);font-size:14px;margin:0 0 10px}
+  .manual{margin-top:18px;padding-top:14px;border-top:1px solid var(--garis)}
+  .manual label{display:block;color:var(--abu);font-size:14px;margin-bottom:6px}
+  .row{display:flex;gap:8px}
+  .row .btn2{width:auto;margin:0;padding:0 18px}
+  /* Hasil scan layar penuh */
+  #hasil{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px}
+  #hasil.ok{background:#12803a}
+  #hasil.used{background:#b26a00}
+  #hasil.notfound,#hasil.gagal{background:#b3261e}
+  #hIkon{font-size:96px;line-height:1}
+  #hPesan{font-size:28px;font-weight:800;margin:14px 0 6px}
+  #hNama{font-size:34px;font-weight:700;word-break:break-word}
+  #hRinci{font-size:18px;opacity:.95;margin-top:8px}
+  #hStat{font-size:16px;opacity:.9;margin-top:22px}
+  #hasil .tutup{margin-top:28px;padding:16px 28px;border:2px solid #fff;border-radius:14px;background:transparent;color:#fff;font-weight:700;font-size:18px;width:100%;max-width:340px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <section id="viewPin">
+    <h1>Scanner Panitia</h1>
+    <p class="sub">Kumpul Kekuatan 2026. Masukkan PIN panitia.</p>
+    <input type="password" id="pin" inputmode="numeric" autocomplete="off" placeholder="PIN">
+    <div class="err" id="errPin" role="alert"></div>
+    <button class="btn" id="btnPin">Masuk</button>
+  </section>
+
+  <section id="viewScan" hidden>
+    <h1>Scan tiket</h1>
+    <div class="stat"><span id="sHadir">Hadir: –</span><span id="sTotal">Terdaftar: –</span></div>
+    <div id="reader"></div>
+    <div class="err" id="errKamera" role="alert"></div>
+    <button class="btn2" id="btnKamera" hidden>Coba aktifkan kamera lagi</button>
+
+    <div class="manual">
+      <label for="manualId">Kamera bermasalah? Ketik kode tiket:</label>
+      <div class="row">
+        <input type="text" id="manualId" placeholder="KK26-XXXXXXXXXX" autocapitalize="characters" autocomplete="off">
+        <button class="btn2" id="btnManual">Cek</button>
+      </div>
+    </div>
+    <button class="btn2" id="btnKeluar" style="margin-top:24px">Keluar</button>
+  </section>
+</div>
+
+<div id="hasil" hidden>
+  <div id="hIkon"></div>
+  <div id="hPesan"></div>
+  <div id="hNama"></div>
+  <div id="hRinci"></div>
+  <div id="hStat"></div>
+  <button class="tutup" id="btnLanjut">Scan berikutnya</button>
+</div>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+const API_URL = "GANTI_DENGAN_URL_WEB_APP"; // URL /exec dari Apps Script
+
+const $ = id => document.getElementById(id);
+let pin = "";
+let scanner = null;
+let sibuk = false;
+
+async function api(payload){
+  try{
+    const res = await fetch(API_URL, {
+      method:"POST",
+      headers:{"Content-Type":"text/plain;charset=utf-8"},
+      body: JSON.stringify(payload)
+    });
+    return await res.json();
+  }catch(e){
+    return {ok:false, message:"Koneksi bermasalah. Periksa internet."};
+  }
+}
+
+function tampil(nama){
+  $("viewPin").hidden = (nama !== "pin");
+  $("viewScan").hidden = (nama !== "scan");
+}
+
+function setStat(s){
+  if(!s) return;
+  $("sHadir").textContent = "Hadir: " + s.hadir;
+  $("sTotal").textContent = "Terdaftar: " + s.terdaftar;
+}
+
+/* ---------- PIN ---------- */
+async function masuk(pinBaru, otomatis){
+  const btn = $("btnPin");
+  btn.disabled = true; btn.textContent = "Memeriksa…";
+  const res = await api({action:"cekpin", pin:pinBaru});
+  btn.disabled = false; btn.textContent = "Masuk";
+  if(!res.ok){
+    if(!otomatis) $("errPin").textContent = res.message || "Gagal masuk.";
+    try{ sessionStorage.removeItem("pin"); }catch(e){}
+    tampil("pin");
+    return;
+  }
+  pin = pinBaru;
+  try{ sessionStorage.setItem("pin", pin); }catch(e){}
+  setStat(res.stat);
+  tampil("scan");
+  mulaiKamera();
+}
+
+$("btnPin").addEventListener("click", () => {
+  $("errPin").textContent = "";
+  const p = $("pin").value.trim();
+  if(!p){ $("errPin").textContent = "Isi PIN."; return; }
+  masuk(p, false);
+});
+$("pin").addEventListener("keydown", e => { if(e.key === "Enter") $("btnPin").click(); });
+
+$("btnKeluar").addEventListener("click", async () => {
+  await hentikanKamera();
+  try{ sessionStorage.removeItem("pin"); }catch(e){}
+  pin = ""; $("pin").value = "";
+  tampil("pin");
+});
+
+/* ---------- Kamera ---------- */
+async function mulaiKamera(){
+  $("errKamera").textContent = "";
+  $("btnKamera").hidden = true;
+  if(typeof Html5Qrcode === "undefined"){
+    $("errKamera").textContent = "Library scanner gagal dimuat. Periksa internet lalu muat ulang, atau ketik kode manual.";
+    return;
+  }
+  try{
+    if(!scanner) scanner = new Html5Qrcode("reader");
+    await scanner.start(
+      {facingMode:"environment"},
+      {fps:10, qrbox:(w,h) => { const s = Math.floor(Math.min(w,h) * 0.7); return {width:s, height:s}; }},
+      teks => prosesKode(teks),
+      () => {}
+    );
+  }catch(e){
+    $("errKamera").textContent = "Kamera tidak bisa dibuka. Izinkan akses kamera di browser, atau ketik kode manual.";
+    $("btnKamera").hidden = false;
+  }
+}
+
+async function hentikanKamera(){
+  try{
+    if(scanner && scanner.isScanning){ await scanner.stop(); }
+  }catch(e){}
+}
+
+$("btnKamera").addEventListener("click", mulaiKamera);
+
+/* ---------- Proses kode ---------- */
+async function prosesKode(teks){
+  if(sibuk) return;
+  sibuk = true;
+  try{ if(scanner && scanner.isScanning) scanner.pause(true); }catch(e){}
+  const id = String(teks || "").trim();
+  const res = await api({action:"scan", pin:pin, id:id});
+  tampilHasil(res);
+}
+
+function tampilHasil(res){
+  const h = $("hasil");
+  let kelas, ikon, pesan, nama = "", rinci = "";
+  if(!res.ok){
+    kelas = "gagal"; ikon = "!"; pesan = res.message || "Gagal memproses";
+    if(res.message === "PIN salah."){
+      try{ sessionStorage.removeItem("pin"); }catch(e){}
+    }
+  }else{
+    kelas = res.status; // ok | used | notfound
+    ikon = res.status === "ok" ? "✓" : (res.status === "used" ? "!" : "✕");
+    pesan = res.message || "";
+    nama = res.nama || "";
+    if(res.kota) rinci = res.kota;
+    if(res.status === "used" && res.waktu) rinci += (rinci ? " · " : "") + "Masuk pertama: " + res.waktu;
+    setStat(res.stat);
+  }
+  h.className = kelas;
+  $("hIkon").textContent = ikon;
+  $("hPesan").textContent = pesan;
+  $("hNama").textContent = nama;
+  $("hRinci").textContent = rinci;
+  $("hStat").textContent = (res.ok && res.stat) ? ("Hadir " + res.stat.hadir + " dari " + res.stat.terdaftar + " terdaftar") : "";
+  h.hidden = false;
+  if(navigator.vibrate){ navigator.vibrate(res.ok && res.status === "ok" ? 120 : [200,100,200]); }
+}
+
+$("btnLanjut").addEventListener("click", () => {
+  $("hasil").hidden = true;
+  $("manualId").value = "";
+  if(!pin){ tampil("pin"); hentikanKamera(); sibuk = false; return; }
+  sibuk = false;
+  try{ if(scanner && scanner.isScanning) scanner.resume(); }catch(e){}
+});
+
+$("btnManual").addEventListener("click", () => {
+  const v = $("manualId").value.trim();
+  if(!v || sibuk) return;
+  prosesKode(v);
+});
+$("manualId").addEventListener("keydown", e => { if(e.key === "Enter") $("btnManual").click(); });
+
+/* ---------- Mulai ---------- */
+(function(){
+  let tersimpan = "";
+  try{ tersimpan = sessionStorage.getItem("pin") || ""; }catch(e){}
+  if(tersimpan) masuk(tersimpan, true);
+})();
+</script>
+</body>
+</html>
